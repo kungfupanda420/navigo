@@ -1,8 +1,12 @@
+import { AppRegistry } from 'react-native';
+import { RNAndroidNotificationListenerHeadlessJsName } from 'react-native-android-notification-listener';
 import { registerRootComponent } from 'expo';
-
 import App from './App';
+import { handleNotification } from './bleNav';
 
-// registerRootComponent calls AppRegistry.registerComponent('main', () => App);
-// It also ensures that whether you load the app in Expo Go or in a native build,
-// the environment is set up appropriately
+AppRegistry.registerHeadlessTask(
+  RNAndroidNotificationListenerHeadlessJsName,
+  () => handleNotification
+);
+
 registerRootComponent(App);
