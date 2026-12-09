@@ -116,45 +116,14 @@ export async function handleNotification({ notification }) {
     const unique = [...new Set(parts.map((s) => (s || '').trim()).filter(Boolean))];
     const textBody = unique.length > 0 ? unique.join(' | ') : '(no text)';
 
-    // Always log every notification read by the listener
     emitLog(`[${shortPkg}] ${textBody}`);
 
-    // Filter only controls what gets forwarded to the ESP32
     if (mapsOnlyMode && pkg !== MAPS_PKG) return;
     if (unique.length === 0) return;
 
     const payload = mapsOnlyMode
       ? unique.join(' | ')
       : `[${shortPkg}] ${unique.join(' | ')}`;
-
-    await sendNavText(payload);
-  } catch (e) {
-    emitLog(`[ERR] ${e.message}`);
-  }
-}
-
-export async function handleNotification({ notification }) {
-  if (!notification) return;
-
-  try {
-    const n = JSON.parse(notification);
-    const pkg = n.app || 'unknown';
-
-    if (mapsOnlyMode && pkg !== MAPS_PKG) return;
-
-    const parts = [n.title, n.text, n.subText, n.bigText];
-    if (Array.isArray(n.groupedMessages)) {
-      for (const g of n.groupedMessages) {
-        parts.push(g.title, g.text);
-      }
-    }
-
-    const unique = [...new Set(parts.map((s) => (s || '').trim()).filter(Boolean))];
-    if (unique.length === 0) return;
-
-    const payload = mapsOnlyMode
-      ? unique.join(' | ')
-      : `[${pkg.split('.').pop()}] ${unique.join(' | ')}`;
 
     await sendNavText(payload);
   } catch (e) {
