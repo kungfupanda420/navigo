@@ -83,11 +83,7 @@ export async function sendNavText(text, force = false) {
   if (!text) return;
   const clean = text.replace(/\s+/g, ' ').trim().slice(0, 220);
   if (!clean || (!force && clean === lastSent)) return;
-
-  if (!connectedDevice) {
-    emitLog(`[NOT CONNECTED] ${clean}`);
-    return;
-  }
+  if (!connectedDevice) return;
 
   lastSent = clean;
   try {
@@ -97,9 +93,43 @@ export async function sendNavText(text, force = false) {
       NUS_RX_CHAR,
       b64
     );
-    emitLog(`[SENT] ${clean}`);
   } catch (e) {
     emitStatus(`Send failed: ${e.message}`);
+  }
+}
+
+export async function handleNotification({ notification }) {
+  if (!notification) return;
+
+  try {
+    const n = JSON.parse(notification);
+    const pkg = n.app || 'unknown';
+    const shortPkg = pkg.split('.').pop();
+
+    const parts = [n.title, n.text, n.subText, n.bigText];
+    if (Array.isArray(n.groupedMessages)) {
+      for (const g of n.groupedMessages) {
+        parts.push(g.title, g.text);
+      }
+    }
+
+    const unique = [...new Set(parts.map((s) => (s || '').trim()).filter(Boolean))];
+    const textBody = unique.length > 0 ? unique.join(' | ') : '(no text)';
+
+    // Always log every notification read by the listener
+    emitLog(`[${shortPkg}] ${textBody}`);
+
+    // Filter only controls what gets forwarded to the ESP32
+    if (mapsOnlyMode && pkg !== MAPS_PKG) return;
+    if (unique.length === 0) return;
+
+    const payload = mapsOnlyMode
+      ? unique.join(' | ')
+      : `[${shortPkg}] ${unique.join(' | ')}`;
+
+    await sendNavText(payload);
+  } catch (e) {
+    emitLog(`[ERR] ${e.message}`);
   }
 }
 

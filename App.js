@@ -34,7 +34,7 @@ export default function App() {
   useEffect(() => {
     setUiListeners(setStatus, (entry) => {
       const ts = new Date().toLocaleTimeString();
-      setLogs((prev) => [`${ts} ${entry}`, ...prev].slice(0, 15));
+      setLogs((prev) => [`${ts} ${entry}`, ...prev].slice(0, 30));
     });
     refreshNotifPerm();
 
