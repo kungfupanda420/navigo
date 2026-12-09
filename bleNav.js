@@ -98,32 +98,104 @@ export async function sendNavText(text, force = false) {
   }
 }
 
-export async function handleNotification({ notification }) {
-  if (!notification) return;
+function isBase64OrNoise(str) {
+  if (str.length > 260) return true;
+  if (/^(data:image|iVBOR|\/9j\/)/i.test(str)) return true;
+  if (/^\d{10,}$/.test(str)) return true; // epoch timestamp
+  return false;
+}
 
-  try {
-    const n = JSON.parse(notification);
-    const pkg = n.app || 'unknown';
-    const shortPkg = pkg.split('.').pop();
+function extractNotificationData(raw) {
+  const n = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  if (!n || typeof n !== 'object') {
+    return { pkg: 'unknown', texts: [], rawPreview: String(raw).slice(0, 120) };
+  }
 
-    const parts = [n.title, n.text, n.subText, n.bigText];
-    if (Array.isArray(n.groupedMessages)) {
-      for (const g of n.groupedMessages) {
-        parts.push(g.title, g.text);
+  // 1. Standard package name lookup, or fallback scan if keys were obfuscated
+  let pkg = n.app || n.packageName || '';
+  if (!pkg) {
+    for (const v of Object.values(n)) {
+      if (typeof v === 'string' && /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){2,}$/i.test(v)) {
+        pkg = v;
+        break;
       }
     }
+  }
+  pkg = pkg || 'unknown';
 
-    const unique = [...new Set(parts.map((s) => (s || '').trim()).filter(Boolean))];
-    const textBody = unique.length > 0 ? unique.join(' | ') : '(no text)';
+  // 2. Standard notification text fields
+  const parts = [
+    n.title,
+    n.titleBig,
+    n.text,
+    n.bigText,
+    n.subText,
+    n.summaryText,
+    n.infoText,
+    n.extraInfoText,
+  ];
+
+  if (Array.isArray(n.groupedMessages)) {
+    for (const g of n.groupedMessages) {
+      parts.push(g?.title, g?.text);
+    }
+  }
+
+  let texts = [...new Set(parts.map((s) => (typeof s === 'string' ? s.trim() : '')).filter(Boolean))];
+
+  // 3. Fallback: if standard keys were empty/obfuscated, pull readable strings from any field
+  if (texts.length === 0) {
+    const fallback = [];
+    for (const v of Object.values(n)) {
+      if (typeof v === 'string') {
+        const s = v.trim();
+        if (s && s !== pkg && !isBase64OrNoise(s)) fallback.push(s);
+      } else if (Array.isArray(v)) {
+        for (const item of v) {
+          if (typeof item === 'string' && !isBase64OrNoise(item.trim())) {
+            fallback.push(item.trim());
+          } else if (item && typeof item === 'object') {
+            for (const sub of Object.values(item)) {
+              if (typeof sub === 'string' && !isBase64OrNoise(sub.trim())) {
+                fallback.push(sub.trim());
+              }
+            }
+          }
+        }
+      }
+    }
+    texts = [...new Set(fallback.filter(Boolean))];
+  }
+
+  // Compact debug preview without huge base64 icon strings
+  const cleanPreviewObj = {};
+  for (const [k, v] of Object.entries(n)) {
+    cleanPreviewObj[k] = typeof v === 'string' && v.length > 60 ? `${v.slice(0, 40)}...` : v;
+  }
+
+  return { pkg, texts, rawPreview: JSON.stringify(cleanPreviewObj).slice(0, 140) };
+}
+
+export async function handleNotification(data) {
+  const raw = data?.notification ?? data;
+  if (!raw) return;
+
+  try {
+    const { pkg, texts, rawPreview } = extractNotificationData(raw);
+    const shortPkg = pkg === 'unknown' ? 'unknown' : pkg.split('.').pop();
+    const textBody = texts.length > 0 ? texts.join(' | ') : `RAW: ${rawPreview}`;
 
     emitLog(`[${shortPkg}] ${textBody}`);
 
-    if (mapsOnlyMode && pkg !== MAPS_PKG) return;
-    if (unique.length === 0) return;
+    // Only skip if Maps-only is ON and we KNOW this came from a different app
+    if (mapsOnlyMode && pkg !== 'unknown' && pkg !== MAPS_PKG) return;
 
-    const payload = mapsOnlyMode
-      ? unique.join(' | ')
-      : `[${shortPkg}] ${unique.join(' | ')}`;
+    const payload =
+      texts.length > 0
+        ? mapsOnlyMode
+          ? texts.join(' | ')
+          : `[${shortPkg}] ${texts.join(' | ')}`
+        : `[${shortPkg}] ${rawPreview}`;
 
     await sendNavText(payload);
   } catch (e) {
