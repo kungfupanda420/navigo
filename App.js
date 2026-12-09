@@ -1,30 +1,55 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AppState,
   PermissionsAndroid,
   Platform,
   SafeAreaView,
+  ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
 import RNAndroidNotificationListener from 'react-native-android-notification-listener';
-import { connectToNavigo, sendNavText, setUiListeners } from './bleNav';
+import {
+  connectToNavigo,
+  disconnectNavigo,
+  sendNavText,
+  setMapsOnlyMode,
+  setUiListeners,
+} from './bleNav';
 
 export default function App() {
   const [status, setStatus] = useState('Disconnected');
   const [notifPerm, setNotifPerm] = useState('unknown');
-  const [lastNav, setLastNav] = useState('No navigation updates yet');
+  const [mapsOnly, setMapsOnly] = useState(true);
+  const [logs, setLogs] = useState([]);
 
-  useEffect(() => {
-    setUiListeners(setStatus, setLastNav);
-    checkNotifPermission();
-    return () => setUiListeners(null, null);
-  }, []);
-
-  async function checkNotifPermission() {
+  async function refreshNotifPerm() {
     const res = await RNAndroidNotificationListener.getPermissionStatus();
     setNotifPerm(res);
+  }
+
+  useEffect(() => {
+    setUiListeners(setStatus, (entry) => {
+      const ts = new Date().toLocaleTimeString();
+      setLogs((prev) => [`${ts} ${entry}`, ...prev].slice(0, 15));
+    });
+    refreshNotifPerm();
+
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') refreshNotifPerm();
+    });
+    return () => {
+      sub.remove();
+      setUiListeners(null, null);
+    };
+  }, []);
+
+  function toggleMapsOnly(val) {
+    setMapsOnly(val);
+    setMapsOnlyMode(val);
   }
 
   async function requestBlePermissions() {
@@ -39,10 +64,8 @@ export default function App() {
         : [PermissionsAndroid.PERMISSIONS.ACCESS_FINE_LOCATION];
 
     const res = await PermissionsAndroid.requestMultiple(perms);
-    const allGranted = Object.values(res).every(
-      (v) => v === PermissionsAndroid.RESULTS.GRANTED
-    );
-    setStatus(allGranted ? 'BLE permissions granted' : 'BLE permissions denied');
+    const ok = Object.values(res).every((v) => v === PermissionsAndroid.RESULTS.GRANTED);
+    setStatus(ok ? 'BLE permissions granted' : 'BLE permissions denied');
   }
 
   return (
@@ -52,10 +75,16 @@ export default function App() {
       <View style={styles.card}>
         <Text style={styles.label}>BLE Status</Text>
         <Text style={styles.value}>{status}</Text>
+
         <Text style={styles.label}>Notification Access</Text>
         <Text style={styles.value}>{notifPerm}</Text>
-        <Text style={styles.label}>Last Maps Instruction</Text>
-        <Text style={styles.navText}>{lastNav}</Text>
+
+        <View style={styles.row}>
+          <Text style={styles.switchLabel}>
+            {mapsOnly ? 'Filter: Google Maps Only' : 'Filter: ALL Apps (Debug)'}
+          </Text>
+          <Switch value={mapsOnly} onValueChange={toggleMapsOnly} />
+        </View>
       </View>
 
       <TouchableOpacity style={styles.btn} onPress={requestBlePermissions}>
@@ -64,17 +93,19 @@ export default function App() {
 
       <TouchableOpacity
         style={styles.btn}
-        onPress={() => {
-          RNAndroidNotificationListener.requestPermission();
-          setTimeout(checkNotifPermission, 2000);
-        }}
+        onPress={() => RNAndroidNotificationListener.requestPermission()}
       >
         <Text style={styles.btnText}>2. Enable Notification Access</Text>
       </TouchableOpacity>
 
-      <TouchableOpacity style={styles.btnPrimary} onPress={connectToNavigo}>
-        <Text style={styles.btnText}>3. Connect to Navigo ESP32</Text>
-      </TouchableOpacity>
+      <View style={styles.btnRow}>
+        <TouchableOpacity style={[styles.btnPrimary, { flex: 1 }]} onPress={connectToNavigo}>
+          <Text style={styles.btnText}>3. Connect ESP32</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.btnDanger} onPress={disconnectNavigo}>
+          <Text style={styles.btnText}>Stop</Text>
+        </TouchableOpacity>
+      </View>
 
       <TouchableOpacity
         style={styles.btnTest}
@@ -82,19 +113,39 @@ export default function App() {
       >
         <Text style={styles.btnText}>4. Send Test Packet</Text>
       </TouchableOpacity>
+
+      <Text style={styles.logHeader}>Live Sent Feed</Text>
+      <ScrollView style={styles.logBox}>
+        {logs.length === 0 ? (
+          <Text style={styles.logEmpty}>Waiting for notifications...</Text>
+        ) : (
+          logs.map((line, i) => (
+            <Text key={i} style={styles.logLine}>
+              {line}
+            </Text>
+          ))
+        )}
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#111', padding: 20, justifyContent: 'center' },
-  title: { color: '#fff', fontSize: 28, fontWeight: '700', marginBottom: 16, textAlign: 'center' },
-  card: { backgroundColor: '#1e1e1e', padding: 16, borderRadius: 12, marginBottom: 20 },
-  label: { color: '#888', fontSize: 12, marginTop: 8 },
-  value: { color: '#4ade80', fontSize: 15, fontWeight: '600' },
-  navText: { color: '#fff', fontSize: 16, marginTop: 4 },
-  btn: { backgroundColor: '#2a2a2a', padding: 14, borderRadius: 10, marginBottom: 10 },
-  btnPrimary: { backgroundColor: '#2563eb', padding: 14, borderRadius: 10, marginBottom: 10 },
-  btnTest: { backgroundColor: '#16a34a', padding: 14, borderRadius: 10 },
-  btnText: { color: '#fff', textAlign: 'center', fontWeight: '600', fontSize: 15 },
+  container: { flex: 1, backgroundColor: '#111', padding: 16 },
+  title: { color: '#fff', fontSize: 24, fontWeight: '700', marginBottom: 10, textAlign: 'center' },
+  card: { backgroundColor: '#1e1e1e', padding: 14, borderRadius: 12, marginBottom: 12 },
+  label: { color: '#888', fontSize: 12, marginTop: 4 },
+  value: { color: '#4ade80', fontSize: 14, fontWeight: '600' },
+  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 10 },
+  switchLabel: { color: '#fff', fontSize: 14 },
+  btn: { backgroundColor: '#2a2a2a', padding: 12, borderRadius: 10, marginBottom: 8 },
+  btnRow: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  btnPrimary: { backgroundColor: '#2563eb', padding: 12, borderRadius: 10 },
+  btnDanger: { backgroundColor: '#b91c1c', padding: 12, borderRadius: 10, paddingHorizontal: 18 },
+  btnTest: { backgroundColor: '#16a34a', padding: 12, borderRadius: 10, marginBottom: 10 },
+  btnText: { color: '#fff', textAlign: 'center', fontWeight: '600', fontSize: 14 },
+  logHeader: { color: '#aaa', fontSize: 12, marginBottom: 4 },
+  logBox: { flex: 1, backgroundColor: '#181818', borderRadius: 10, padding: 10 },
+  logEmpty: { color: '#666', fontSize: 13 },
+  logLine: { color: '#e5e7eb', fontSize: 12, marginBottom: 6, fontFamily: 'monospace' },
 });

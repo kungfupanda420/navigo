@@ -4,23 +4,36 @@ import { Buffer } from 'buffer';
 export const DEVICE_NAME = 'Navigo';
 export const NUS_SERVICE = '6E400001-B5A3-F393-E0A9-E50E24DCCA9E';
 export const NUS_RX_CHAR = '6E400002-B5A3-F393-E0A9-E50E24DCCA9E';
+const MAPS_PKG = 'com.google.android.apps.maps';
 
 export const bleManager = new BleManager();
 
 let connectedDevice = null;
+let autoReconnect = false;
+let mapsOnlyMode = true;
 let lastSent = '';
-let uiListeners = { onStatus: null, onNav: null };
+let ui = { onStatus: null, onLog: null };
 
-export function setUiListeners(onStatus, onNav) {
-  uiListeners = { onStatus, onNav };
+export function setUiListeners(onStatus, onLog) {
+  ui = { onStatus, onLog };
+}
+
+export function setMapsOnlyMode(enabled) {
+  mapsOnlyMode = enabled;
 }
 
 function emitStatus(msg) {
   console.log('[Navigo BLE]', msg);
-  if (uiListeners.onStatus) uiListeners.onStatus(msg);
+  if (ui.onStatus) ui.onStatus(msg);
+}
+
+function emitLog(entry) {
+  console.log('[Navigo RX]', entry);
+  if (ui.onLog) ui.onLog(entry);
 }
 
 export function connectToNavigo() {
+  autoReconnect = true;
   emitStatus('Scanning for Navigo...');
   bleManager.stopDeviceScan();
 
@@ -45,6 +58,9 @@ export function connectToNavigo() {
         d.onDisconnected(() => {
           connectedDevice = null;
           emitStatus('Disconnected');
+          if (autoReconnect) {
+            setTimeout(() => connectToNavigo(), 2000);
+          }
         });
       } catch (e) {
         emitStatus(`Connect failed: ${e.message}`);
@@ -53,26 +69,35 @@ export function connectToNavigo() {
   });
 }
 
+export function disconnectNavigo() {
+  autoReconnect = false;
+  bleManager.stopDeviceScan();
+  if (connectedDevice) {
+    connectedDevice.cancelConnection().catch(() => {});
+    connectedDevice = null;
+  }
+  emitStatus('Disconnected');
+}
+
 export async function sendNavText(text, force = false) {
   if (!text) return;
-  if (!force && text === lastSent) return;
-
-  if (uiListeners.onNav) uiListeners.onNav(text);
+  const clean = text.replace(/\s+/g, ' ').trim().slice(0, 220);
+  if (!clean || (!force && clean === lastSent)) return;
 
   if (!connectedDevice) {
-    console.log('[Navigo BLE] Not connected, skipped:', text);
+    emitLog(`[NOT CONNECTED] ${clean}`);
     return;
   }
 
-  lastSent = text;
+  lastSent = clean;
   try {
-    const b64 = Buffer.from(text, 'utf8').toString('base64');
+    const b64 = Buffer.from(clean, 'utf8').toString('base64');
     await connectedDevice.writeCharacteristicWithoutResponseForService(
       NUS_SERVICE,
       NUS_RX_CHAR,
       b64
     );
-    console.log('[Navigo BLE] Sent:', text);
+    emitLog(`[SENT] ${clean}`);
   } catch (e) {
     emitStatus(`Send failed: ${e.message}`);
   }
@@ -83,21 +108,26 @@ export async function handleNotification({ notification }) {
 
   try {
     const n = JSON.parse(notification);
-    if (n.app !== 'com.google.android.apps.maps') return;
+    const pkg = n.app || 'unknown';
 
-    const parts = [n.title, n.text, n.subText, n.bigText]
-      .map((s) => (s || '').trim())
-      .filter(Boolean);
+    if (mapsOnlyMode && pkg !== MAPS_PKG) return;
 
-    // Deduplicate identical strings across fields
-    const unique = [...new Set(parts)];
-    const payload = unique.join(' | ');
-
-    console.log('[Navigo Maps Raw]', JSON.stringify(n));
-    if (payload) {
-      await sendNavText(payload);
+    const parts = [n.title, n.text, n.subText, n.bigText];
+    if (Array.isArray(n.groupedMessages)) {
+      for (const g of n.groupedMessages) {
+        parts.push(g.title, g.text);
+      }
     }
+
+    const unique = [...new Set(parts.map((s) => (s || '').trim()).filter(Boolean))];
+    if (unique.length === 0) return;
+
+    const payload = mapsOnlyMode
+      ? unique.join(' | ')
+      : `[${pkg.split('.').pop()}] ${unique.join(' | ')}`;
+
+    await sendNavText(payload);
   } catch (e) {
-    console.log('[Navigo Notif Error]', e.message);
+    emitLog(`[ERR] ${e.message}`);
   }
 }
