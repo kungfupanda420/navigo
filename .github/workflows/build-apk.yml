@@ -29,6 +29,11 @@ jobs:
       - name: Expo prebuild (Android)
         run: npx expo prebuild --clean --platform android
 
+      - name: Pin Gradle to 8.14.3
+        run: |
+          sed -i 's#distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.3-bin.zip#' android/gradle/wrapper/gradle-wrapper.properties
+          cat android/gradle/wrapper/gradle-wrapper.properties
+
       - name: Fix allowBackup manifest conflict
         run: sed -i 's/android:allowBackup="true"/android:allowBackup="false"/' android/app/src/main/AndroidManifest.xml
 
